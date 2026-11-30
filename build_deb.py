@@ -190,6 +190,19 @@ case "$1" in
             ln -s "$ROOT/webui" "/usr/www/$APPID" 2>/dev/null || true
         fi
 
+        # nginx.conf includes conf.d/*.conf inside both the HTTP and HTTPS
+        # server blocks, and that is where the platform's own apps publish
+        # their location blocks. /etc/nginx/app-routes is an http-level include
+        # and this platform build never registers community app routes there,
+        # so without this link /cookcli/ falls through to the static webui page.
+        if [ -f "$ROOT/nginx/$APPID.conf" ]; then
+            mkdir -p /etc/nginx/conf.d
+            ln -sf "$ROOT/nginx/$APPID.conf" "/etc/nginx/conf.d/$APPID.conf" 2>/dev/null || true
+            if nginx -t >/dev/null 2>&1; then
+                systemctl reload nginx 2>/dev/null || nginx -s reload 2>/dev/null || true
+            fi
+        fi
+
         if [ -f "$ROOT/init.d/$SERVICE" ]; then
             cp -f "$ROOT/init.d/$SERVICE" "/etc/systemd/system/$SERVICE"
             chmod 0644 "/etc/systemd/system/$SERVICE"
@@ -246,6 +259,10 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     rm -f "/etc/systemd/system/$APPID.service" 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
     rm -f "/usr/www/$APPID" 2>/dev/null || true
+    rm -f "/etc/nginx/conf.d/$APPID.conf" 2>/dev/null || true
+    if nginx -t >/dev/null 2>&1; then
+        systemctl reload nginx 2>/dev/null || nginx -s reload 2>/dev/null || true
+    fi
 fi
 
 # The recipe shared folder is the operator's data and is never touched here,
@@ -589,6 +606,12 @@ def validate(arch):
     if "ExecStart=/usr/local/%s/bin/cookcli-server" % APP_ID not in service:
         errors.append("service unit ExecStart mismatch")
 
+    postinst = control.extractfile("./postinst").read().decode("utf-8")
+    if 'conf.d/$APPID.conf' not in postinst:
+        errors.append("postinst does not link the nginx location into conf.d")
+    postrm = control.extractfile("./postrm").read().decode("utf-8")
+    if 'conf.d/$APPID.conf' not in postrm:
+        errors.append("postrm does not remove the conf.d link")
     webui = tarfile.open(fileobj=io.BytesIO(bz2_decompress(
         data.extractfile("./" + payload + "webui.bz2").read())), mode="r:")
     if "index.html" not in webui.getnames():
