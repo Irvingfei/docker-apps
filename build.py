@@ -27,7 +27,7 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(ROOT, "dist")
 SECRETS_FILE = os.path.join(ROOT, ".secrets.json")
 
-VERSION = "1.0.001"
+VERSION = "1.0.002"
 PUBLISHER = "Joffy"
 PUBLISHER_ZH = "Joffy"
 LOW_VERSION = "7.0"
@@ -907,7 +907,7 @@ APPS["cookcli"] = {
         "zh-hk": "食譜保存在 NAS 共享資料夾 cookcli-data 的 recipes 子目錄中，可直接透過檔案管理員或 SMB 增刪修改。預設不啟用登入，同一網路內能存取本機的人都可以檢視和修改食譜；如需限制，請在 NAS 防火牆中限制 18087 埠。網頁位址為 http://NAS位址/cookcli/。",
         "en-us": "Recipes live in the recipes subfolder of the cookcli-data NAS shared folder and can be added or edited through File Manager or SMB. Sign-in is off by default, so anyone who can reach the NAS on the network can view and change recipes; restrict port 18087 in the NAS firewall if that is not wanted. The web UI is served at http://<nas>/cookcli/.",
     },
-    "release_note": "1.0.001: Register the nginx location block in /etc/nginx/conf.d so the Web UI opens through the TOS desktop instead of the placeholder page; show the developer name Joffy.",
+    "release_note": "1.0.002: Add Simplified Chinese to the CookCLI web UI (Preferences → 简体中文). The nginx route fix and the developer name Joffy from 1.0.001 are included.",
 }
 
 PUBLISHER_BY_LANG = {

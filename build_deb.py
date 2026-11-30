@@ -38,6 +38,10 @@ RELEASE_URL = "https://github.com/cooklang/CookCLI/releases/download/v%s/" % UPS
 TARBALL = "cook-%s-linux-%%s-musl.tar.gz" % UPSTREAM_VERSION
 ELF_MACHINE = {"x86_64": 62, "aarch64": 183}
 
+# Set with --binary-dir: package <dir>/<arch>/cook instead of the upstream
+# release, for the zh-CN build.
+LOCAL_BINARY_DIR = None
+
 DEBIAN_FILES = ("control", "preinst", "postinst", "prerm", "postrm")
 
 SERVICE = """[Unit]
@@ -158,6 +162,16 @@ case "$1" in
         chown -R "$APPID:$APPID" "$ROOT" 2>/dev/null || true
         chmod -R u=rwX,go=rX "$ROOT" 2>/dev/null || true
         chmod 0755 "$ROOT/bin/cook" "$ROOT/bin/cookcli-server" 2>/dev/null || true
+        # TOS enforces SMACK: a service whose ExecStart is a shell script only
+        # reaches the app label when the script carries SMACK64EXEC. The packager
+        # sets that on platform installs; copy the app folder's label here so a
+        # plain dpkg install starts too, and no-op on systems without SMACK.
+        SMACK_LABEL="$(getfattr -n security.SMACK64 --only-values "$ROOT" 2>/dev/null | tr -d '\\0')"
+        if [ -n "$SMACK_LABEL" ] && command -v chsmack >/dev/null 2>&1; then
+            for exe in "$ROOT/bin/cookcli-server" "$ROOT/bin/cook"; do
+                chsmack -e "$SMACK_LABEL" "$exe" 2>/dev/null || true
+            done
+        fi
         mkdir -p "$ROOT/data/config" "$ROOT/data/recipes"
         chown -R "$APPID:$APPID" "$ROOT/data" 2>/dev/null || true
         chmod 0750 "$ROOT/data" 2>/dev/null || true
@@ -306,8 +320,22 @@ def fetch(url, destination):
     raise SystemExit("cannot download %s: %s" % (url, last))
 
 
+def local_binary(arch):
+    if not LOCAL_BINARY_DIR:
+        return None
+    path = os.path.join(LOCAL_BINARY_DIR, arch, "cook")
+    if not os.path.isfile(path):
+        raise SystemExit("missing local binary %s" % path)
+    log("using local binary %s (sha256 %s)" % (path, sha256_file(path)[:16]))
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
 def upstream_binary(arch):
-    """Return the verified upstream cook binary for the architecture."""
+    """Return the verified cook binary for the architecture."""
+    data = local_binary(arch)
+    if data is not None:
+        return data
     os.makedirs(CACHE_DIR, exist_ok=True)
     name = TARBALL % arch
     archive = os.path.join(CACHE_DIR, name)
@@ -330,12 +358,12 @@ def upstream_binary(arch):
 
 def check_elf(binary, arch):
     if len(binary) < 20 or binary[:4] != b"\x7fELF":
-        raise SystemExit("upstream cook binary is not an ELF file")
+        raise SystemExit("cook binary is not an ELF file")
     if binary[4] != 2:
-        raise SystemExit("upstream cook binary is not 64-bit")
+        raise SystemExit("cook binary is not 64-bit")
     machine = struct.unpack("<H", binary[18:20])[0]
     if machine != ELF_MACHINE[arch]:
-        raise SystemExit("upstream cook binary machine %d does not match %s" % (machine, arch))
+        raise SystemExit("cook binary machine %d does not match %s" % (machine, arch))
 
 
 def write_text(path, text, mode=0o644):
@@ -378,7 +406,7 @@ def control_text(arch, installed_size):
         "Architecture: %s\n"
         "Section: utils\n"
         "Priority: optional\n"
-        "Maintainer: TerraMaster Community Developer <dev@example.com>\n"
+        "Maintainer: Joffy <dev@example.com>\n"
         "Depends: ca-certificates, systemd\n"
         "Installed-Size: %d\n"
         "Description: CookCLI - recipe server for TOS\n"
@@ -609,6 +637,8 @@ def validate(arch):
     postinst = control.extractfile("./postinst").read().decode("utf-8")
     if 'conf.d/$APPID.conf' not in postinst:
         errors.append("postinst does not link the nginx location into conf.d")
+    if "chsmack -e" not in postinst:
+        errors.append("postinst does not set the SMACK64EXEC label on the launcher")
     postrm = control.extractfile("./postrm").read().decode("utf-8")
     if 'conf.d/$APPID.conf' not in postrm:
         errors.append("postrm does not remove the conf.d link")
@@ -637,7 +667,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--arch", choices=ARCHES, action="append")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--binary-dir",
+                        help="package <dir>/<arch>/cook instead of the upstream release")
     args = parser.parse_args()
+
+    global LOCAL_BINARY_DIR
+    LOCAL_BINARY_DIR = args.binary_dir
 
     arches = args.arch or ARCHES
     if not args.check:
